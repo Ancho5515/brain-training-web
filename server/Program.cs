@@ -186,7 +186,8 @@ app.MapGet("/api/host/devices", async (HttpContext context, BrainDbContext db) =
     return Results.Ok(devices);
 });
 
-app.MapGet("/api/records", async (HttpContext context, BrainDbContext db) => Results.Ok(await RecordQueries.Load(context, db))).RequireAuthorization();
+app.MapGet("/api/records", async (Guid? accountId, HttpContext context, BrainDbContext db) =>
+    WrongRecordAccount(context, accountId) ?? Results.Ok(await RecordQueries.Load(context, db))).RequireAuthorization();
 
 app.MapPost("/api/records", async (RunRequest request, HttpContext context, BrainDbContext db) =>
 {
@@ -208,8 +209,9 @@ app.MapPost("/api/records", async (RunRequest request, HttpContext context, Brai
     return Results.Created("/api/records", null);
 }).RequireAuthorization();
 
-app.MapGet("/api/records/export", async (HttpContext context, BrainDbContext db) =>
+app.MapGet("/api/records/export", async (Guid? accountId, HttpContext context, BrainDbContext db) =>
 {
+    if (WrongRecordAccount(context, accountId) is { } mismatch) return mismatch;
     var bytes = JsonSerializer.SerializeToUtf8Bytes(await RecordQueries.Load(context, db), new JsonSerializerOptions(JsonSerializerDefaults.Web));
     return Results.File(bytes, "application/json; charset=utf-8", "brain-training-records-" + DateTime.UtcNow.ToString("yyyyMMdd") + ".json");
 }).RequireAuthorization();
@@ -251,5 +253,10 @@ app.MapFallback(async context =>
     await context.Response.SendFileAsync(index);
 });
 app.Run();
+
+static IResult? WrongRecordAccount(HttpContext context, Guid? accountId) =>
+    accountId is not null && accountId != SessionSecurity.UserId(context)
+        ? Results.Conflict(new { code = "session_changed", error = "当前标签页的账号已变更，请重新连接。" })
+        : null;
 
 public partial class Program;

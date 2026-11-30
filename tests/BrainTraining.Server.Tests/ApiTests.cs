@@ -128,6 +128,9 @@ public sealed class ApiTests
         Assert.Contains("attachment", export.Content.Headers.ContentDisposition!.ToString());
         Assert.Single((await Browser.Json(export))["records"]!.AsArray());
         await browser.Login(second);
+        Assert.Equal(HttpStatusCode.Conflict, (await browser.Get("/api/records?accountId=" + account)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await browser.Get("/api/records/export?accountId=" + account)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await browser.Get("/api/records?accountId=" + second)).StatusCode);
         Assert.Empty((await Browser.Json(await browser.Get("/api/records")))["records"]!.AsArray());
         Assert.Equal(HttpStatusCode.Created, (await browser.Post("/api/records", Run(id))).StatusCode);
         await browser.Login(account);

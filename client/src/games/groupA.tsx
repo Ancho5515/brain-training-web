@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react';
 import type { GameProps, GameRegistry, GameResult } from './types';
 import { ChoiceButtons, COLORS, GameFrame, Glyph, makeResult, useElapsed } from './shared';
 import { exactCardMatch, generateArithmetic, generateCount, generateDigits, generateLocations, generatePairs, generatePath, generateRhythm, generateRotation, generateSchulte, generateSearch, generateSequence, generateStroop, generateSwitch, generateTracking, normalizeCells, pathAccuracy, rhythmAccuracy, setAccuracy, trackingPosition, type Card, type Cell } from './groupA/engines';
@@ -135,11 +135,20 @@ function Stroop(props: GameProps) {
 function PathMemory(props: GameProps) {
   const task = useMemo(() => generatePath(props.level, props.seed), [props.level, props.seed]);
   const [stage, setStage] = useState<'ready' | 'show' | 'recall'>('ready'), [answers, setAnswers] = useState<number[]>([]), [interrupted, setInterrupted] = useState(false), finish = useRound(props);
+  const boardRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (stage !== 'show' || !boardRef.current) return;
+    const board = boardRef.current;
+    const { top, bottom } = board.getBoundingClientRect();
+    const viewportTop = window.visualViewport?.offsetTop ?? 0;
+    const viewportBottom = viewportTop + (window.visualViewport?.height ?? window.innerHeight);
+    if (top < viewportTop || bottom > viewportBottom) board.scrollIntoView({ block: 'center' });
+  }, [stage]);
   const ms = useTimeline(stage === 'show', task.frames.length * task.stepMs, () => setStage('recall'));
   useVisibilityReset(() => { if (stage === 'show') { setStage('ready'); setInterrupted(true); } });
   const frame = task.frames[Math.floor(ms / task.stepMs)], visible = ms % task.stepMs < task.stepMs * 0.74;
   return <GameFrame title="路径记忆" instructions="按顺序记住实心圆标记出现的格子，跳过空心圆。展示结束后，再按原顺序点击格子并提交。">
-    {stage === 'ready' ? <Ready onStart={() => { setInterrupted(false); setAnswers([]); setStage('show'); }} interrupted={interrupted} /> : <><p className="status">{stage === 'show' ? '观察中：实心记住，空心跳过' : `回忆顺序：已输入 ${answers.length} / ${task.targets.length}`}</p><div className="game-grid" aria-label={stage === 'show' ? '路径展示' : '路径作答'} style={gridStyle(task.side, 400)}>{cells(task.side * task.side).map(i => stage === 'show' ? <div className="tile" key={i} style={{ aspectRatio: '1', minHeight: 48 }}>{visible && frame?.cell === i && <Glyph shape={0} outline={!frame.solid} size={42} />}</div> : <button className={`tile ${answers.includes(i) ? 'selected' : ''}`} key={i} aria-label={`位置 ${i + 1}`} style={{ aspectRatio: '1', minHeight: 48 }} onClick={() => setAnswers(old => old.length < task.targets.length && !old.includes(i) ? [...old, i] : old)}>{answers.includes(i) ? answers.indexOf(i) + 1 : ''}</button>)}</div>{stage === 'recall' && <div className="controls"><button className="secondary" onClick={() => setAnswers(old => old.slice(0, -1))} disabled={!answers.length}>撤销一步</button><button className="primary" disabled={!answers.length} onClick={() => finish(pathAccuracy(task.targets, answers), { expectedLength: task.targets.length, enteredLength: answers.length, exactSequence: pathAccuracy(task.targets, answers) === 1, distractors: task.frames.filter(f => !f.solid).length, enteredSequence: answers.join(',') })}>提交路径</button></div>}</>}
+    {stage === 'ready' ? <Ready onStart={() => { setInterrupted(false); setAnswers([]); setStage('show'); }} interrupted={interrupted} /> : <><p className="status">{stage === 'show' ? '观察中：实心记住，空心跳过' : `回忆顺序：已输入 ${answers.length} / ${task.targets.length}`}</p><div ref={boardRef} className="game-grid" aria-label={stage === 'show' ? '路径展示' : '路径作答'} style={gridStyle(task.side, 400)}>{cells(task.side * task.side).map(i => stage === 'show' ? <div className="tile" key={i} style={{ aspectRatio: '1', minHeight: 48 }}>{visible && frame?.cell === i && <Glyph shape={0} outline={!frame.solid} size={42} />}</div> : <button className={`tile ${answers.includes(i) ? 'selected' : ''}`} key={i} aria-label={`位置 ${i + 1}`} style={{ aspectRatio: '1', minHeight: 48 }} onClick={() => setAnswers(old => old.length < task.targets.length && !old.includes(i) ? [...old, i] : old)}>{answers.includes(i) ? answers.indexOf(i) + 1 : ''}</button>)}</div>{stage === 'recall' && <div className="controls"><button className="secondary" onClick={() => setAnswers(old => old.slice(0, -1))} disabled={!answers.length}>撤销一步</button><button className="primary" disabled={!answers.length} onClick={() => finish(pathAccuracy(task.targets, answers), { expectedLength: task.targets.length, enteredLength: answers.length, exactSequence: pathAccuracy(task.targets, answers) === 1, distractors: task.frames.filter(f => !f.solid).length, enteredSequence: answers.join(',') })}>提交路径</button></div>}</>}
   </GameFrame>;
 }
 

@@ -1,8 +1,8 @@
 import {Component,useEffect,useRef,useState,type ReactNode} from 'react';
 import type {GameInfo} from './lib/catalog';
 import type {Bootstrap} from './lib/api';
-import {api,ApiError,averageRounds,enqueue,nextSeed,removePending,uuid} from './lib/api';
-import {completedRun,loadDraft,removeDraft} from './lib/draft';
+import {api,averageRounds,enqueue,isTemporarySaveError,needsSessionRefresh,nextSeed,removePending,uuid} from './lib/api';
+import {completedRun,draftKey,loadDraft,removeDraft,saveDraft} from './lib/draft';
 import {registry} from './games';
 import type {GameResult} from './games/types';
 
@@ -16,14 +16,16 @@ class ExerciseBoundary extends Component<{children:ReactNode},{error:string}> {
  state={error:''};static getDerivedStateFromError(e:Error){return {error:e.message};}
  render(){return this.state.error?<div role="alert" className="notice error">这道练习暂时未能显示：{this.state.error}。请返回目录重试。</div>:this.props.children;}
 }
-export default function GameHost({game,session,initialLevel,onBack,onSaved,onRefresh}:{game:GameInfo;session:Bootstrap;initialLevel:number;onBack:()=>void;onSaved:()=>void;onRefresh:()=>Promise<Bootstrap>}) {
+export default function GameHost({game,session,initialLevel,onBack,onSaved,onQueued,onRefresh}:{game:GameInfo;session:Bootstrap;initialLevel:number;onBack:()=>void;onSaved:()=>void;onQueued:()=>void;onRefresh:()=>Promise<Bootstrap>}) {
  const user=session.user!;
- const draftKey='btw.draft.'+user.id+'.'+game.id;
- const [draft,setDraft]=useState(()=>loadDraft(draftKey,Math.max(1,Math.min(30,initialLevel))));
+ const storageKey=draftKey(user.id,game.id);
+ const [draft,setDraft]=useState(()=>loadDraft(storageKey,Math.max(1,Math.min(30,initialLevel))));
  const [interrupted,setInterrupted]=useState(document.hidden);
  const [saveState,setSaveState]=useState('');const [saved,setSaved]=useState(false);const [busy,setBusy]=useState(false);
  const finished=useRef(!!draft.currentResult);const Player=registry[game.id];const result=draft.currentResult??null;
- useEffect(()=>{try{localStorage.setItem(draftKey,JSON.stringify(draft));}catch{setSaveState('浏览器空间不足。请保持页面，完成后直接保存到主机。');}},[draft,draftKey]);
+ useEffect(()=>{
+  if (!saveDraft(storageKey,draft)) setSaveState('浏览器空间不足。请保持页面，完成后直接保存到主机。');
+ },[draft,storageKey]);
  useEffect(()=>{const hide=()=>{if(document.hidden&&!finished.current)setInterrupted(true);};document.addEventListener('visibilitychange',hide);return()=>document.removeEventListener('visibilitychange',hide);},[]);
  function restart(level=draft.level){
   if(busy)return;
@@ -35,7 +37,9 @@ export default function GameHost({game,session,initialLevel,onBack,onSaved,onRef
  function finish(r:GameResult){
   if(finished.current)return;
   if(![r.score,r.accuracy,r.durationMs].every(Number.isFinite))throw new Error('练习结果无效');
-  finished.current=true;setDraft(d=>({...d,currentResult:r}));
+  // Tabs can resume the same snapshot. Each newly completed run gets its own retry ID.
+  const id = draft.rounds.length === 2 ? uuid() : draft.id;
+  finished.current=true;setDraft(d=>({...d,id,currentResult:r}));
  }
  async function next(){
   if(!result||busy||saved)return;
@@ -46,13 +50,15 @@ export default function GameHost({game,session,initialLevel,onBack,onSaved,onRef
   try{
    await api('/records','POST',run,session.csrfToken);
    try{removePending(user.id,run.id);}catch{}
-   removeDraft(draftKey,run.id);setSaveState('已保存到主机');setSaved(true);onSaved();
+   removeDraft(storageKey,run.id);setSaveState('已保存到主机');setSaved(true);onSaved();
   }catch(e){
-   const recoverable=!(e instanceof ApiError)||e.status>=500||e.status===401||e.status===429||e.code==='csrf_required';
+   const refresh = needsSessionRefresh(e);
+   const recoverable = refresh || isTemporarySaveError(e);
    if(recoverable&&queued){
-    removeDraft(draftKey,run.id);setSaved(true);
-    setSaveState('已暂存到此浏览器，重新连接或登录本账号后会补存');
-    if(e instanceof ApiError&&(e.status===401||e.code==='csrf_required')){try{await onRefresh();}catch{}}
+    removeDraft(storageKey,run.id);setSaved(true);
+    setSaveState(refresh ? '已暂存到此浏览器，重新登录本账号后会补存。' : '已暂存到此浏览器，主机恢复后会自动补存。可到训练记录查看。');
+    onQueued();
+    if(refresh){try{await onRefresh();}catch{}}
    }else{
     if(queued){try{removePending(user.id,run.id);}catch{}}
     setSaveState(recoverable?'未能连接主机，浏览器也无法暂存。请保持页面并重试保存。':(e as Error).message);
