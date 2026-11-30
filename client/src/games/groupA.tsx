@@ -8,8 +8,8 @@ const cells = (n: number) => Array.from({ length: n }, (_, i) => i);
 const gridStyle = (columns: number, maxWidth = 440): CSSProperties => ({ display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(44px, 1fr))`, gap: 7, maxWidth, margin: '20px auto' });
 const toggle = (selected: number[], item: number) => selected.includes(item) ? selected.filter(n => n !== item) : [...selected, item];
 
-function useRound({ level, onFinish }: GameProps) {
-  const done = useRef(false), callback = useRef(onFinish), elapsed = useElapsed(), elapsedRef = useRef(elapsed);
+function useRound({ level, onFinish }: GameProps, started = true) {
+  const done = useRef(false), callback = useRef(onFinish), elapsed = useElapsed(started), elapsedRef = useRef(elapsed);
   callback.current = onFinish;
   const finish = useCallback((accuracy: number, metrics: GameResult['metrics'] = {}) => {
     if (done.current) return;
@@ -47,12 +47,27 @@ function useVisibilityReset(reset: () => void) {
     return () => document.removeEventListener('visibilitychange', listener);
   }, []);
 }
+
+function useBoardInView(visible: boolean) {
+  const boardRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const board = boardRef.current;
+    if (!visible || !board) return;
+    const { top, bottom } = board.getBoundingClientRect();
+    const viewportTop = window.visualViewport?.offsetTop ?? 0;
+    const viewportBottom = viewportTop + (window.visualViewport?.height ?? window.innerHeight);
+    if (top < viewportTop || bottom > viewportBottom) board.scrollIntoView({ block: 'center' });
+  }, [visible]);
+  return boardRef;
+}
+
 function usePresentation(exposureMs: number) {
   const [stage, setStage] = useState<'ready' | 'show' | 'recall'>('ready');
   const [interrupted, setInterrupted] = useState(false);
+  const boardRef = useBoardInView(stage === 'show');
   useTimeline(stage === 'show', exposureMs, () => setStage('recall'));
   useVisibilityReset(() => { if (stage === 'show') { setStage('ready'); setInterrupted(true); } });
-  return { stage, start: () => { setInterrupted(false); setStage('show'); }, interrupted };
+  return { stage, start: () => { setInterrupted(false); setStage('show'); }, interrupted, boardRef };
 }
 function Ready({ onStart, text = '开始观察', interrupted = false }: { onStart: () => void; text?: string; interrupted?: boolean }) {
   return <div style={{ padding: '32px 8px' }}><p className="muted">{interrupted ? '刚才的展示被中断，请重新观察本题。' : '准备好后开始，展示结束再作答。'}</p><button className="primary" onClick={onStart}>{text}</button></div>;
@@ -69,7 +84,8 @@ const flashColors = ['#90e3bd', '#ffc58b', '#b4c6ff'];
 function FlashCount(props: GameProps) {
   const previous = props.previousResult?.metrics?.expectedCount;
   const task = useMemo(() => generateCount(props.level, props.seed, typeof previous === 'number' ? previous : undefined), [props.level, props.seed, previous]);
-  const { stage, start, interrupted } = usePresentation(task.exposureMs), finish = useRound(props);
+  const { stage, start, interrupted, boardRef } = usePresentation(task.exposureMs);
+  const finish = useRound(props, stage !== 'ready');
   function submit(answer: number) {
     const absoluteError = Math.abs(answer - task.answer);
     finish(Math.max(0, 1 - absoluteError / task.answer), {
@@ -77,7 +93,7 @@ function FlashCount(props: GameProps) {
     });
   }
   return <GameFrame title="瞬时记忆" instructions="只记圆点的数量，忽略三角形和方形。图案消失后，再填写你看到的圆点数。">
-    <div className="flash-board" role={stage === 'show' ? 'group' : undefined} aria-label={stage === 'show' ? '计数画面' : undefined}>
+    <div ref={boardRef} className="flash-board" role={stage === 'show' ? 'group' : undefined} aria-label={stage === 'show' ? '计数画面' : undefined}>
       {stage === 'ready' ? <div className="flash-ready">
         <div className="flash-rule" aria-hidden="true">
           <span><Glyph shape={0} color={flashColors[0]} size={34} />记数量</span>
@@ -96,7 +112,8 @@ function FlashCount(props: GameProps) {
 
 function VisualTracking(props: GameProps) {
   const task = useMemo(() => generateTracking(props.level, props.seed), [props.level, props.seed]);
-  const [stage, setStage] = useState<'ready' | 'cue' | 'moving' | 'answer'>('ready'), [interrupted, setInterrupted] = useState(false), finish = useRound(props);
+  const [stage, setStage] = useState<'ready' | 'cue' | 'moving' | 'answer'>('ready'), [interrupted, setInterrupted] = useState(false);
+  const finish = useRound(props, stage !== 'ready');
   useTimeline(stage === 'cue', task.cueMs, () => setStage('moving'));
   const movingMs = useTimeline(stage === 'moving', task.travelMs, () => setStage('answer'));
   useVisibilityReset(() => { if (stage === 'cue' || stage === 'moving') { setStage('ready'); setInterrupted(true); } });
@@ -108,7 +125,8 @@ function VisualTracking(props: GameProps) {
 
 function Schulte(props: GameProps) {
   const task = useMemo(() => generateSchulte(props.level, props.seed), [props.level, props.seed]);
-  const [stage, setStage] = useState<'ready' | 'search' | 'answer'>('ready'), [interrupted, setInterrupted] = useState(false), finish = useRound(props);
+  const [stage, setStage] = useState<'ready' | 'search' | 'answer'>('ready'), [interrupted, setInterrupted] = useState(false);
+  const finish = useRound(props, stage !== 'ready');
   const ms = useTimeline(stage === 'search', task.timeMs, () => setStage('answer'));
   useVisibilityReset(() => { if (stage === 'search') { setStage('ready'); setInterrupted(true); } });
   return <GameFrame title="舒尔特方格" instructions="在不等大的格子里，用眼睛依次寻找 1 到 30，无需点击。时间结束后如实填入最后找到的数；没有找到 1 就填 0。">
@@ -134,16 +152,9 @@ function Stroop(props: GameProps) {
 
 function PathMemory(props: GameProps) {
   const task = useMemo(() => generatePath(props.level, props.seed), [props.level, props.seed]);
-  const [stage, setStage] = useState<'ready' | 'show' | 'recall'>('ready'), [answers, setAnswers] = useState<number[]>([]), [interrupted, setInterrupted] = useState(false), finish = useRound(props);
-  const boardRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (stage !== 'show' || !boardRef.current) return;
-    const board = boardRef.current;
-    const { top, bottom } = board.getBoundingClientRect();
-    const viewportTop = window.visualViewport?.offsetTop ?? 0;
-    const viewportBottom = viewportTop + (window.visualViewport?.height ?? window.innerHeight);
-    if (top < viewportTop || bottom > viewportBottom) board.scrollIntoView({ block: 'center' });
-  }, [stage]);
+  const [stage, setStage] = useState<'ready' | 'show' | 'recall'>('ready'), [answers, setAnswers] = useState<number[]>([]), [interrupted, setInterrupted] = useState(false);
+  const boardRef = useBoardInView(stage === 'show');
+  const finish = useRound(props, stage !== 'ready');
   const ms = useTimeline(stage === 'show', task.frames.length * task.stepMs, () => setStage('recall'));
   useVisibilityReset(() => { if (stage === 'show') { setStage('ready'); setInterrupted(true); } });
   const frame = task.frames[Math.floor(ms / task.stepMs)], visible = ms % task.stepMs < task.stepMs * 0.74;
@@ -154,24 +165,28 @@ function PathMemory(props: GameProps) {
 
 function DigitMemory(props: GameProps) {
   const task = useMemo(() => generateDigits(props.level, props.seed), [props.level, props.seed]);
-  const { stage, start, interrupted } = usePresentation(task.exposureMs), finish = useRound(props), [value, setValue] = useState('');
+  const { stage, start, interrupted, boardRef } = usePresentation(task.exposureMs), [value, setValue] = useState('');
+  const finish = useRound(props, stage !== 'ready');
+  const boardStyle = { ...gridStyle(task.cols, 420), gridTemplateColumns: `repeat(${task.cols}, minmax(0, 1fr))` };
   const answer = value.replace(/\s/g, '');
   return <GameFrame title="数字闪记" instructions="只记带下划线的数字，忽略其他字符。按从左到右、从上到下的行优先顺序记忆，消失后输入；保留开头的 0。">
-    {stage === 'ready' ? <Ready onStart={start} interrupted={interrupted} /> : stage === 'show' ? <div className="game-grid" aria-label="字符记忆画面" style={gridStyle(task.cols, 420)}>{task.cells.map((c, i) => <div className="tile" key={i} style={{ height: 66, fontSize: 30, fontWeight: 650 }}><span style={{ textDecoration: c.underlined ? 'underline' : 'none', textDecorationThickness: 3, textUnderlineOffset: 7 }}>{c.value}</span></div>)}</div> : <form onSubmit={e => { e.preventDefault(); if (!/^\d+$/.test(answer)) return; const correct = [...task.answer].filter((n, i) => answer[i] === n).length; finish(correct / Math.max(answer.length, task.answer.length), { expectedLength: task.answer.length, enteredLength: answer.length, correctPositions: correct, exactSequence: task.answer === answer, enteredDigits: answer, exposureMs: task.exposureMs }); }}><label className="form-label">按行顺序输入数字<input className="field" aria-label="按行顺序输入数字" type="text" inputMode="numeric" autoComplete="off" maxLength={30} value={value} onChange={e => setValue(e.target.value)} autoFocus /></label><button className="primary" disabled={!/^\d+$/.test(answer)}>提交数字</button></form>}
+    {stage === 'ready' ? <Ready onStart={start} interrupted={interrupted} /> : stage === 'show' ? <div ref={boardRef} className="game-grid" aria-label="字符记忆画面" style={boardStyle}>{task.cells.map((c, i) => <div className="tile" key={i} style={{ height: 66, fontSize: 30, fontWeight: 650 }}><span style={{ textDecoration: c.underlined ? 'underline' : 'none', textDecorationThickness: 3, textUnderlineOffset: 7 }}>{c.value}</span></div>)}</div> : <form onSubmit={e => { e.preventDefault(); if (!/^\d+$/.test(answer)) return; const correct = [...task.answer].filter((n, i) => answer[i] === n).length; finish(correct / Math.max(answer.length, task.answer.length), { expectedLength: task.answer.length, enteredLength: answer.length, correctPositions: correct, exactSequence: task.answer === answer, enteredDigits: answer, exposureMs: task.exposureMs }); }}><label className="form-label">按行顺序输入数字<input className="field" aria-label="按行顺序输入数字" type="text" inputMode="numeric" autoComplete="off" maxLength={30} value={value} onChange={e => setValue(e.target.value)} autoFocus /></label><button className="primary" disabled={!/^\d+$/.test(answer)}>提交数字</button></form>}
   </GameFrame>;
 }
 
 function LocationMemory(props: GameProps) {
   const task = useMemo(() => generateLocations(props.level, props.seed), [props.level, props.seed]);
-  const { stage, start, interrupted } = usePresentation(task.exposureMs), finish = useRound(props), [selected, setSelected] = useState<number[]>([]);
+  const { stage, start, interrupted, boardRef } = usePresentation(task.exposureMs), [selected, setSelected] = useState<number[]>([]);
+  const finish = useRound(props, stage !== 'ready');
   return <GameFrame title="位置复原" instructions="记住实心亮格，忽略条纹格。画面隐藏后选出全部实心格的位置，一次提交，不要求顺序。">
-    {stage === 'ready' ? <Ready onStart={start} interrupted={interrupted} /> : <><p className="status">{stage === 'show' ? '记住实心，忽略条纹' : `已选 ${selected.length} 格`}</p><div className="game-grid" aria-label={stage === 'show' ? '位置展示' : '位置作答'} style={gridStyle(task.side, 400)}>{task.cells.map((mark, i) => stage === 'show' ? <div className="tile" key={i} style={{ aspectRatio: '1', minHeight: 48 }}><div style={{ width: '72%', height: '72%', minHeight: 30, borderRadius: 5, background: mark === 'solid' ? '#167b68' : mark === 'striped' ? 'repeating-linear-gradient(135deg,#167b68 0 3px,#edf5ee 3px 8px)' : 'transparent' }} /></div> : <button key={i} className={`tile ${selected.includes(i) ? 'selected' : ''}`} aria-label={`位置 ${i + 1}`} aria-pressed={selected.includes(i)} style={{ aspectRatio: '1', minHeight: 48 }} onClick={() => setSelected(old => toggle(old, i))}>{selected.includes(i) ? '●' : ''}</button>)}</div>{stage === 'recall' && <div className="controls"><button className="secondary" onClick={() => setSelected([])} disabled={!selected.length}>清空选择</button><button className="primary" disabled={!selected.length} onClick={() => { const r = setAccuracy(task.targets, selected); finish(r.accuracy, { hits: r.hits, misses: r.misses, falsePositives: r.falsePositives, selectedCount: selected.length, targetCount: task.targets.length, unorderedRecall: true, exposureMs: task.exposureMs }); }}>提交位置</button></div>}</>}
+    {stage === 'ready' ? <Ready onStart={start} interrupted={interrupted} /> : <><p className="status">{stage === 'show' ? '记住实心，忽略条纹' : `已选 ${selected.length} 格`}</p><div ref={boardRef} className="game-grid" aria-label={stage === 'show' ? '位置展示' : '位置作答'} style={gridStyle(task.side, 400)}>{task.cells.map((mark, i) => stage === 'show' ? <div className="tile" key={i} style={{ aspectRatio: '1', minHeight: 48 }}><div style={{ width: '72%', height: '72%', minHeight: 30, borderRadius: 5, background: mark === 'solid' ? '#167b68' : mark === 'striped' ? 'repeating-linear-gradient(135deg,#167b68 0 3px,#edf5ee 3px 8px)' : 'transparent' }} /></div> : <button key={i} className={`tile ${selected.includes(i) ? 'selected' : ''}`} aria-label={`位置 ${i + 1}`} aria-pressed={selected.includes(i)} style={{ aspectRatio: '1', minHeight: 48 }} onClick={() => setSelected(old => toggle(old, i))}>{selected.includes(i) ? '●' : ''}</button>)}</div>{stage === 'recall' && <div className="controls"><button className="secondary" onClick={() => setSelected([])} disabled={!selected.length}>清空选择</button><button className="primary" disabled={!selected.length} onClick={() => { const r = setAccuracy(task.targets, selected); finish(r.accuracy, { hits: r.hits, misses: r.misses, falsePositives: r.falsePositives, selectedCount: selected.length, targetCount: task.targets.length, unorderedRecall: true, exposureMs: task.exposureMs }); }}>提交位置</button></div>}</>}
   </GameFrame>;
 }
 
 function MatchingPairs(props: GameProps) {
-  const task = useMemo(() => generatePairs(props.level, props.seed), [props.level, props.seed]), finish = useRound(props);
+  const task = useMemo(() => generatePairs(props.level, props.seed), [props.level, props.seed]);
   const [stage, setStage] = useState<'ready' | 'playing' | 'expired' | 'complete'>('ready'), [open, setOpen] = useState<number[]>([]), [matched, setMatched] = useState<number[]>([]), [attempts, setAttempts] = useState(0), [interrupted, setInterrupted] = useState(false);
+  const finish = useRound(props, stage !== 'ready');
   const openRef = useRef<number[]>([]), matchedRef = useRef<number[]>([]), attemptsRef = useRef(0), flips = useRef(0), closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearClose = () => { if (closeTimer.current !== null) { clearTimeout(closeTimer.current); closeTimer.current = null; } };
   useEffect(() => () => { if (closeTimer.current !== null) clearTimeout(closeTimer.current); }, []);
@@ -219,8 +234,9 @@ function TargetSearch(props: GameProps) {
 }
 
 function RhythmRecall(props: GameProps) {
-  const task = useMemo(() => generateRhythm(props.level, props.seed), [props.level, props.seed]), finish = useRound(props);
+  const task = useMemo(() => generateRhythm(props.level, props.seed), [props.level, props.seed]);
   const [stage, setStage] = useState<'ready' | 'show' | 'recall'>('ready'), [taps, setTaps] = useState<number[]>([]), [interrupted, setInterrupted] = useState(false), tapsRef = useRef<number[]>([]);
+  const finish = useRound(props, stage !== 'ready');
   const pulseTimes = useMemo(() => task.gaps.reduce((times, gap) => [...times, times[times.length - 1] + gap], [650]), [task]);
   const ms = useTimeline(stage === 'show', pulseTimes[pulseTimes.length - 1] + 550, () => setStage('recall'));
   useVisibilityReset(() => { if (stage === 'show') { setStage('ready'); setInterrupted(true); } });

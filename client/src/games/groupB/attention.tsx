@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChoiceButtons, COLORS, GameFrame, Glyph, makeResult, randInt, seeded, shuffle, useElapsed } from '../shared';
 import type { GameProps, GameResult } from '../types';
 
-function useAttentionRound(onFinish: GameProps['onFinish']) {
-  const elapsed = useElapsed();
+function useAttentionRound(onFinish: GameProps['onFinish'], started = true) {
+  const elapsed = useElapsed(started);
   const submitted = useRef(false);
   const [done, setDone] = useState(false);
 
@@ -133,8 +133,8 @@ export function scoreFlashAnswers(frames: readonly FlashFrame[], answers: readon
 
 export function DoubleFlash({ level, seed, onFinish }: GameProps) {
   const question = useMemo(() => makeFlashStream(level, seed), [level, seed]);
-  const { done, finish } = useAttentionRound(onFinish);
   const [position, setPosition] = useState(-1);
+  const { done, finish } = useAttentionRound(onFinish, position >= 0);
   const [answers, setAnswers] = useState<number[]>([]);
   const frame = question.frames[position];
 

@@ -92,9 +92,9 @@ export function makeCount(level: number, seed: number) {
   return { target, answer: countTargets(items, target), items: shuffle(items, rng), exposureMs: 4500 - level * 65 };
 }
 
-function useFinish({ onFinish }: GameProps) {
+function useFinish({ onFinish }: GameProps, started = true) {
   const done = useRef(false);
-  const elapsed = useElapsed();
+  const elapsed = useElapsed(started);
   return (accuracy: number, metrics: GameResult['metrics']) => {
     if (done.current) return;
     done.current = true;
@@ -147,7 +147,7 @@ export function SequenceReorder(props: GameProps) {
   const task = useMemo(() => makeSorting(props.level, props.seed), [props.level, props.seed]);
   const { stage, start } = usePresentation(task.exposureMs);
   const [values, setValues] = useState(() => task.numbers.map(() => ''));
-  const finish = useFinish(props);
+  const finish = useFinish(props, stage !== 'ready');
   const valid = values.every(value => /^\d{1,2}$/.test(value));
   return <GameFrame title="顺序重排" instructions="记住所有数字，忽略字号。画面消失后，按提示的顺序填写。">
     {stage === 'ready' && <button className="primary" onClick={start}>开始观察</button>}
@@ -203,7 +203,7 @@ export function FeatureCounting(props: GameProps) {
   const task = useMemo(() => makeCount(props.level, props.seed), [props.level, props.seed]);
   const { stage, start } = usePresentation(task.exposureMs);
   const [value, setValue] = useState('');
-  const finish = useFinish(props);
+  const finish = useFinish(props, stage !== 'ready');
   const valid = /^\d{1,2}$/.test(value);
   return <GameFrame title="多目标计数" instructions="只数颜色和形状都与目标相同的图形，画面消失后填写数量。">
     <p>目标：{colorNames[task.target.color]}{shapeNames[task.target.shape]} <Glyph shape={task.target.shape} color={COLORS[task.target.color]} size={34} /></p>

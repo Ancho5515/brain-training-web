@@ -78,6 +78,40 @@ test('从目录回到同一局时保留未提交难度和已完成回合', async
   await expect(roundTrack(reopened)).toHaveAttribute('aria-label', '第2回合');
 }));
 
+test('取消切换难度后仍能保存已完成的整局', async () => withAccount(async page => {
+  await page.goto(gameUrl);
+  await finishExercise(page);
+  page.once('dialog', dialog => dialog.dismiss());
+  await difficulty(page).selectOption('2');
+  await expect(difficulty(page)).toHaveValue('1');
+
+  await page.reload();
+  await expect(roundTrack(page)).toHaveAttribute('aria-label', '第3回合');
+  await saveExercise(page);
+  await expect(page.getByText('已保存到主机', { exact: true })).toBeVisible();
+  assert.equal(await savedCount(page), 1);
+
+  await page.getByRole('button', { name: '再练一局', exact: true }).click();
+  await chooseShape(page);
+  await nextRound(page);
+  page.once('dialog', dialog => dialog.accept());
+  await difficulty(page).selectOption('2');
+  await expect(difficulty(page)).toHaveValue('2');
+  await expect(roundTrack(page)).toHaveAttribute('aria-label', '第1回合');
+}));
+
+test('旧难度链接打开时保留已完成的草稿', async () => withAccount(async page => {
+  await page.goto(gameUrl);
+  await difficulty(page).selectOption('5');
+  await finishExercise(page);
+  await page.getByRole('button', { name: '返回全部游戏' }).click();
+  await page.goto(gameUrl);
+  await expect(difficulty(page)).toHaveValue('5');
+  await expect(page).toHaveURL(/level=5$/);
+  await saveExercise(page);
+  await expect(page.getByText('已保存到主机', { exact: true })).toBeVisible();
+}));
+
 test('已经打开的目录可以续练另一标签页留下的草稿', async () => withAccount(async (catalog, context) => {
   const card = catalog.locator('[data-game-id="4"] a');
   await expect(card).toHaveAttribute('href', /level=1$/);
@@ -213,6 +247,58 @@ test('手机开始观察时，路径记忆棋盘完整进入视口', async () =>
   assert.ok(bounds.top >= 0 && bounds.bottom <= bounds.viewport, JSON.stringify(bounds));
 }, phone));
 
+for (const [gameId, title, label, width, height] of [
+  [7, '数字闪记', '字符记忆画面', 320, 568],
+  [7, '数字闪记', '字符记忆画面', 360, 640],
+  [8, '位置复原', '位置展示', 320, 568],
+  [8, '位置复原', '位置展示', 360, 640],
+]) {
+  test(`窄屏 ${width}×${height} 开始${title}时完整显示题面`, async () => withAccount(async page => {
+    await page.goto(`${base}/#/game/${gameId}?level=30`);
+    await page.getByRole('button', { name: '开始观察', exact: true }).tap();
+    const board = page.getByLabel(label, { exact: true });
+    await expect(board).toBeVisible();
+    const bounds = await board.evaluate(element => {
+      const scene = element.closest('.game-scene');
+      const frame = scene.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const tiles = [...element.querySelectorAll('.tile')].map(tile => tile.getBoundingClientRect());
+      return {
+        tiles: tiles.length,
+        visible: tiles.filter(tile => tile.top >= viewport.offsetTop - 1
+          && tile.bottom <= viewport.offsetTop + viewport.height + 1
+          && tile.left >= frame.left - 1
+          && tile.right <= frame.left + scene.clientWidth + 1).length,
+      };
+    });
+    assert.equal(bounds.tiles, gameId === 7 ? 24 : 25);
+    assert.equal(bounds.visible, bounds.tiles, JSON.stringify(bounds));
+  }, { ...phone, viewport: { width, height } }));
+}
+
+for (const [gameId, title, startLabel, inputLabel, activeMs] of [
+  [1, '瞬时记忆', '开始闪现', '刚才有几个圆点？', 4000],
+  [19, '多目标计数', '开始观察', '目标有几个？', 7000],
+  [29, '轨道护航', '开始护航', null, 8500],
+]) {
+  test(`${title}的回合用时从按下开始起算`, async () => withAccount(async page => {
+    await page.clock.install();
+    await page.goto(`${base}/#/game/${gameId}?level=1`);
+    const start = page.getByRole('button', { name: startLabel, exact: true });
+    await expect(start).toBeVisible();
+    await page.clock.fastForward(60_000);
+    await start.click();
+    await page.clock.fastForward(activeMs);
+    if (inputLabel) {
+      await page.getByLabel(inputLabel, { exact: true }).fill('1');
+      await page.getByRole('button', { name: '提交答案', exact: true }).click();
+    }
+    const summary = await page.locator('.result-panel').getByText(/用时 .* 秒/).innerText();
+    const seconds = Number(/用时 ([\d.]+) 秒/.exec(summary)?.[1]);
+    assert.ok(seconds >= activeMs / 1000 && seconds < activeMs / 1000 + 4, summary);
+  }));
+}
+
 test('登录弹窗内循环键盘焦点，关闭后回到入口', async () => withAccount(async page => {
   const entry = page.locator('.account-button');
   await entry.focus();
@@ -250,6 +336,69 @@ test('空记录页每次都能返回目录', async () => withAccount(async page 
     await expect(page.locator('.game-card')).toHaveCount(40);
   }
 }));
+
+test('训练记录读取失败可在原页重试', async () => withAccount(async page => {
+  let available = false;
+  await page.route(url => url.pathname === '/api/records' && url.searchParams.has('accountId'), route =>
+    available ? route.continue() : route.fulfill({ status: 503, json: { error: '主机暂时不可用' } }));
+  await records(page);
+  await expect(page.getByRole('alert')).toContainText('主机暂时不可用');
+  await expect(page.getByText('正在读取训练记录…')).toHaveCount(0);
+
+  available = true;
+  await page.getByRole('button', { name: '重试读取', exact: true }).click();
+  await expect(page.getByText('从第一局开始', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+}));
+
+test('刷新后仍为同一账号时，训练记录的账号错误可手动重试', async () => withAccount(async page => {
+  let bootstraps = 0;
+  let available = false;
+  await page.route('**/api/bootstrap', route => {
+    bootstraps++;
+    return route.continue();
+  });
+  await page.route(url => url.pathname === '/api/records' && url.searchParams.has('accountId'), route =>
+    available ? route.continue() : route.fulfill({ status: 409, json: { code: 'session_changed', error: '账号状态暂时无法确认' } }));
+  await records(page);
+  await expect(page.getByRole('alert')).toContainText('账号状态暂时无法确认');
+  assert.equal(bootstraps, 1);
+
+  available = true;
+  await page.getByRole('button', { name: '重试读取', exact: true }).click();
+  await expect(page.getByText('从第一局开始', { exact: true })).toBeVisible();
+}));
+
+test('训练记录刷新后留在原页，浏览器可往返设备页', async () => withAccount(async page => {
+  const recordHeading = page.getByRole('heading', { name: '一点一点，看见进步' });
+  const deviceHeading = page.getByRole('heading', { name: '一个设备，多个小空间' });
+  await records(page);
+  await expect(recordHeading).toBeVisible();
+  await page.reload();
+  await expect(recordHeading).toBeVisible();
+  await page.getByRole('button', { name: '我的设备', exact: true }).click();
+  await expect(deviceHeading).toBeVisible();
+  await page.goBack();
+  await expect(recordHeading).toBeVisible();
+  await page.goForward();
+  await expect(deviceHeading).toBeVisible();
+}));
+
+for (const reloadGame of [false, true]) {
+  test(`从目录末尾的游戏${reloadGame ? '刷新后' : '直接'}返回时保留浏览位置`, async () => withAccount(async page => {
+    const card = page.locator('[data-game-id="40"] a');
+    await card.scrollIntoViewIfNeeded();
+    await card.tap();
+    await expect(difficulty(page)).toBeVisible();
+    if (reloadGame) {
+      await difficulty(page).selectOption('2');
+      await page.reload();
+      await expect(difficulty(page)).toHaveValue('2');
+    }
+    await page.getByRole('button', { name: '返回全部游戏' }).tap();
+    await expect(card).toBeInViewport({ ratio: 0.5 });
+  }, phone));
+}
 
 test('手机顶部的长昵称不会撑出横向滚动', async () => withAccount(async page => {
   const widths = await page.evaluate(() => ({

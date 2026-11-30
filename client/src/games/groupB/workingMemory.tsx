@@ -26,8 +26,8 @@ function differentIndex(value: number, count: number, rng: () => number) {
   return (value + randInt(rng, 1, count - 1)) % count;
 }
 
-function useFinish(onFinish: GameProps['onFinish']) {
-  const elapsed = useElapsed();
+function useFinish(onFinish: GameProps['onFinish'], started = true) {
+  const elapsed = useElapsed(started);
   const completed = useRef(false);
   const callback = useRef(onFinish);
   callback.current = onFinish;
@@ -181,9 +181,9 @@ function signalColor(green?: boolean) {
 
 export function ResponseInhibition({ level, seed, onFinish }: GameProps) {
   const { trials, responseMs } = useMemo(() => makeInhibition(level, seed), [level, seed]);
-  const finish = useFinish(onFinish);
   // Each trial starts with an unlit pause followed by its response window.
   const [step, setStep] = useState(-1);
+  const finish = useFinish(onFinish, step >= 0);
   const index = Math.floor(step / 2);
   const trial = trials[index];
   const showing = step % 2 === 1;
@@ -259,7 +259,7 @@ function IconPart({ part }: { part: number }) {
 export function IconRebuild({ level, seed, onFinish }: GameProps) {
   const task = useMemo(() => makeIcon(level, seed), [level, seed]);
   const { stage, start } = useObservation(task.exposureMs);
-  const finish = useFinish(onFinish);
+  const finish = useFinish(onFinish, stage !== 'ready');
   const [selected, setSelected] = useState<number | 'erase' | null>(null);
   const [placed, setPlaced] = useState<(number | null)[]>(() => task.cells.map(() => null));
   const filled = placed.filter(part => part !== null).length;
@@ -337,9 +337,9 @@ export function WitnessSearch({ level, seed, onFinish }: GameProps) {
 
 export function MemoryRelay({ level, seed, onFinish }: GameProps) {
   const { cards, steps, scoredCount } = useMemo(() => makeRelay(level, seed), [level, seed]);
-  const finish = useFinish(onFinish);
   const state = useRef<RelayState>({ index: 0, hits: 0, misses: 0, falseAlarms: 0, correctRejections: 0 });
   const [index, setIndex] = useState(-1);
+  const finish = useFinish(onFinish, index >= 0);
   const card = cards[index];
 
   function answer(choice: RelayAnswer) {
@@ -368,7 +368,7 @@ export function MemoryRelay({ level, seed, onFinish }: GameProps) {
 export function ShelfManager({ level, seed, onFinish }: GameProps) {
   const task = useMemo(() => makeInventory(level, seed), [level, seed]);
   const { stage, start } = useObservation(task.exposureMs);
-  const finish = useFinish(onFinish);
+  const finish = useFinish(onFinish, stage !== 'ready');
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState(() => task.items.map(() => ''));
   const slip = task.slips[index];

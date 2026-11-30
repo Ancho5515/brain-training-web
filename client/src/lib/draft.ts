@@ -24,9 +24,13 @@ export function readDraft(key:string):Draft|null {
  return null;
 }
 
+export function hasCompletedRounds(draft:Draft):boolean {
+ return draft.rounds.length>0 || !!draft.currentResult;
+}
+
 export function loadDraft(key:string,level:number):Draft {
  const draft = readDraft(key);
- if (draft?.level === level) return draft;
+ if (draft && (draft.level === level || hasCompletedRounds(draft))) return draft;
  return {level,seed:nextSeed(),rounds:[],id:uuid()};
 }
 

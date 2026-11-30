@@ -1,9 +1,15 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { GameResult } from './types';
 export function seeded(seed:number):()=>number { let s=seed>>>0;return ()=>{s+=0x6D2B79F5;let t=Math.imul(s^(s>>>15),1|s);t^=t+Math.imul(t^(t>>>7),61|t);return ((t^(t>>>14))>>>0)/4294967296;}; }
 export function randInt(rng:()=>number,min:number,max:number){return Math.floor(rng()*(max-min+1))+min;}
 export function shuffle<T>(items:readonly T[],rng:()=>number):T[]{const a=[...items];for(let i=a.length-1;i>0;i--){const j=randInt(rng,0,i);[a[i],a[j]]=[a[j],a[i]];}return a;}
-export function useElapsed(){const start=useRef(performance.now());return ()=>Math.max(0,Math.round(performance.now()-start.current));}
+export function useElapsed(started = true) {
+  const start = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    start.current = started ? performance.now() : null;
+  }, [started]);
+  return () => start.current === null ? 0 : Math.max(0, Math.round(performance.now() - start.current));
+}
 export function makeResult(accuracy:number,durationMs:number,metrics:GameResult['metrics']={}):GameResult {const a=Math.max(0,Math.min(1,Number.isFinite(accuracy)?accuracy:0));return {score:Math.round(a*100),accuracy:a,durationMs:Math.max(0,Math.round(durationMs)),metrics};}
 export function RoundClock({ level, onExpire, baseMs = 210000, stepMs = 3000 }: {
   level: number; onExpire: () => void; baseMs?: number; stepMs?: number;

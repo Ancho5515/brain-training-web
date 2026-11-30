@@ -1,8 +1,8 @@
-import {Component,useEffect,useRef,useState,type ReactNode} from 'react';
+import {Component,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import type {GameInfo} from './lib/catalog';
 import type {Bootstrap} from './lib/api';
 import {api,averageRounds,enqueue,isTemporarySaveError,needsSessionRefresh,nextSeed,removePending,uuid} from './lib/api';
-import {completedRun,draftKey,loadDraft,removeDraft,saveDraft} from './lib/draft';
+import {completedRun,draftKey,hasCompletedRounds,loadDraft,removeDraft,saveDraft} from './lib/draft';
 import {registry} from './games';
 import type {GameResult} from './games/types';
 
@@ -23,15 +23,20 @@ export default function GameHost({game,session,initialLevel,onBack,onSaved,onQue
  const [interrupted,setInterrupted]=useState(document.hidden);
  const [saveState,setSaveState]=useState('');const [saved,setSaved]=useState(false);const [busy,setBusy]=useState(false);
  const finished=useRef(!!draft.currentResult);const Player=registry[game.id];const result=draft.currentResult??null;
+ useLayoutEffect(()=>{
+  // Keep refresh and bookmarks on the difficulty of the current draft.
+  const hash='#/game/'+game.id+'?level='+draft.level;
+  if(location.hash!==hash) history.replaceState(history.state,'',hash);
+ },[draft.level,game.id]);
  useEffect(()=>{
   if (!saveDraft(storageKey,draft)) setSaveState('浏览器空间不足。请保持页面，完成后直接保存到主机。');
  },[draft,storageKey]);
  useEffect(()=>{const hide=()=>{if(document.hidden&&!finished.current)setInterrupted(true);};document.addEventListener('visibilitychange',hide);return()=>document.removeEventListener('visibilitychange',hide);},[]);
  function restart(level=draft.level){
   if(busy)return;
+  if(level!==draft.level && !saved && hasCompletedRounds(draft)
+    && !window.confirm('更换难度会放弃本局已完成的回合。确定更换吗？')) return;
   finished.current=false;setSaveState('');setSaved(false);setInterrupted(false);
-  // Keep refresh/bookmark recovery aligned with the selected difficulty.
-  history.replaceState(null,'','#/game/'+game.id+'?level='+level);
   setDraft({level,seed:nextSeed(),rounds:[],id:uuid()});
  }
  function finish(r:GameResult){
